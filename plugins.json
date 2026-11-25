@@ -1,0 +1,21 @@
+[
+    {
+        "fileHash": "sha256-ff5177c2f9fd4c2271bb00247126853ac2eda325e0918df1ece93bded5f5aec3",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/try3341233412/TestPlugins",
+        "fileSize": 18875,
+        "status": 1,
+        "language": "en",
+        "authors": [
+            "try3341233412"
+        ],
+        "tvTypes": [
+            "Movie"
+        ],
+        "version": 6,
+        "internalName": "ExampleProvider",
+        "description": "YouTube search and playback",
+        "url": "https://raw.githubusercontent.com/try3341233412/TestPlugins/builds/ExampleProvider.cs3",
+        "name": "ExampleProvider"
+    }
+]
