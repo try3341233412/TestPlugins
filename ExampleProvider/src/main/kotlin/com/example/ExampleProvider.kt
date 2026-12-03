@@ -35,10 +35,17 @@ class ExampleProvider : MainAPI() {
         val thumbnail: String? = null,
         val type: String? = null
     )
+    data class VideoStream(
+        val url: String? = null,
+        val videoOnly: Boolean? = null,
+        val quality: String? = null
+    )
     data class StreamInfo(
         val title: String? = null,
         val description: String? = null,
-        val thumbnailUrl: String? = null
+        val thumbnailUrl: String? = null,
+        val hls: String? = null,
+        val videoStreams: List<VideoStream>? = null
     )
 
     override suspend fun search(query: String): List<SearchResponse> {
@@ -99,6 +106,50 @@ class ExampleProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        return loadExtractor(data, subtitleCallback, callback)
+        // First try CloudStream's built-in YouTube handling
+        if (loadExtractor(data, subtitleCallback, callback)) return true
+
+        // Fallback: ask the Piped servers for the streams directly
+        val id = data.substringAfter("v=")
+        for (api in instances) {
+            val info = try {
+                app.get("$api/streams/$id").parsedSafe<StreamInfo>()
+            } catch (e: Exception) {
+                null
+            } ?: continue
+
+            var found = false
+
+            val hlsUrl = info.hls
+            if (!hlsUrl.isNullOrBlank()) {
+                callback(
+                    newExtractorLink(name, "$name HLS", hlsUrl, ExtractorLinkType.M3U8) {
+                        this.quality = Qualities.Unknown.value
+                    }
+                )
+                found = true
+            }
+
+            info.videoStreams.orEmpty()
+                .filter { it.videoOnly == false && !it.url.isNullOrBlank() }
+                .forEach { stream ->
+                    val q = stream.quality?.filter { it.isDigit() }?.toIntOrNull()
+                        ?: Qualities.Unknown.value
+                    callback(
+                        newExtractorLink(
+                            name,
+                            "$name ${stream.quality ?: ""}",
+                            stream.url!!,
+                            ExtractorLinkType.VIDEO
+                        ) {
+                            this.quality = q
+                        }
+                    )
+                    found = true
+                }
+
+            if (found) return true
+        }
+        return false
     }
 }
