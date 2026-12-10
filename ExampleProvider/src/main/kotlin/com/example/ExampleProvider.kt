@@ -38,7 +38,8 @@ class ExampleProvider : MainAPI() {
     data class VideoStream(
         val url: String? = null,
         val videoOnly: Boolean? = null,
-        val quality: String? = null
+        val quality: String? = null,
+        val mimeType: String? = null
     )
     data class StreamInfo(
         val title: String? = null,
@@ -106,8 +107,19 @@ class ExampleProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        // First try CloudStream's built-in YouTube handling
-        if (loadExtractor(data, subtitleCallback, callback)) return true
+        // First try CloudStream's built-in YouTube handling, skipping VP9/AV1/WebM
+        var gotLink = false
+        loadExtractor(data, subtitleCallback) { link ->
+            val n = link.name.lowercase()
+            val u = link.url.lowercase()
+            val bad = n.contains("vp9") || n.contains("av1") ||
+                u.contains("mime=video%2fwebm") || u.contains("mime=video/webm")
+            if (!bad) {
+                gotLink = true
+                callback(link)
+            }
+        }
+        if (gotLink) return true
 
         // Fallback: ask the Piped servers for the streams directly
         val id = data.substringAfter("v=")
@@ -131,7 +143,10 @@ class ExampleProvider : MainAPI() {
             }
 
             info.videoStreams.orEmpty()
-                .filter { it.videoOnly == false && !it.url.isNullOrBlank() }
+                .filter {
+                    it.videoOnly == false && !it.url.isNullOrBlank() &&
+                        it.mimeType?.contains("webm") != true
+                }
                 .forEach { stream ->
                     val q = stream.quality?.filter { it.isDigit() }?.toIntOrNull()
                         ?: Qualities.Unknown.value
