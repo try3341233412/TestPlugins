@@ -1,5 +1,5 @@
 // Use an integer for version numbers
-version = 3.1
+version = 4
 
 cloudstream {
     description = "YouTube search and playback"
