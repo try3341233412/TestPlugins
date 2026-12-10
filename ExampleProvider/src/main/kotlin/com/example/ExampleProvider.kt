@@ -25,8 +25,29 @@ class ExampleProvider : MainAPI() {
         "https://pipedapi.reallyaweso.me",
         "https://api.piped.private.coffee",
         "https://pipedapi.darkness.services",
-        "https://pipedapi.kavin.rocks"
+        "https://pipedapi.kavin.rocks",
+        "https://pipedapi.adminforge.de",
+        "https://pipedapi.orangenet.cc"
     )
+
+    // Live list of working Piped servers, loaded once and added to the list above
+    data class PipedInstance(val api_url: String? = null)
+    private var allInstances: List<String>? = null
+
+    private suspend fun getInstances(): List<String> {
+        allInstances?.let { return it }
+        val live = try {
+            app.get("https://piped-instances.kavin.rocks")
+                .parsedSafe<Array<PipedInstance>>()
+                ?.mapNotNull { it.api_url }
+                .orEmpty()
+        } catch (e: Exception) {
+            emptyList()
+        }
+        val all = (instances + live).distinct()
+        allInstances = all
+        return all
+    }
 
     data class SearchResult(val items: List<Item>? = null)
     data class Item(
@@ -61,7 +82,7 @@ class ExampleProvider : MainAPI() {
         }
 
         val q = URLEncoder.encode(query, "UTF-8")
-        for (api in instances) {
+        for (api in getInstances()) {
             val items = try {
                 app.get("$api/search?q=$q&filter=videos")
                     .parsedSafe<SearchResult>()?.items
@@ -87,7 +108,7 @@ class ExampleProvider : MainAPI() {
     override suspend fun load(url: String): LoadResponse {
         val id = url.substringAfter("v=")
         var info: StreamInfo? = null
-        for (api in instances) {
+        for (api in getInstances()) {
             info = try {
                 app.get("$api/streams/$id").parsedSafe<StreamInfo>()
             } catch (e: Exception) {
@@ -123,7 +144,7 @@ class ExampleProvider : MainAPI() {
 
         // Fallback: ask the Piped servers for the streams directly
         val id = data.substringAfter("v=")
-        for (api in instances) {
+        for (api in getInstances()) {
             val info = try {
                 app.get("$api/streams/$id").parsedSafe<StreamInfo>()
             } catch (e: Exception) {
