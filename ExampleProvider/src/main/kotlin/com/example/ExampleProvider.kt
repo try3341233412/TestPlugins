@@ -2,8 +2,6 @@ package com.example
 
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
-import com.lagradost.cloudstream3.CloudStreamApp.Companion.getKey
-import com.lagradost.cloudstream3.CloudStreamApp.Companion.setKey
 import java.net.URLEncoder
 
 class ExampleProvider : MainAPI() {
@@ -36,21 +34,11 @@ class ExampleProvider : MainAPI() {
     data class PipedInstance(val api_url: String? = null)
     private var allInstances: List<String>? = null
 
-    // Server that worked last time; saved on the phone so it is tried first even after a restart
-    private var lastGood: String? = try {
-        getKey<String>("YT_PLUGIN_LAST_GOOD")
-    } catch (e: Exception) {
-        null
-    }
+    // Server that worked last time; tried first next time (kept while the app is open)
+    private var lastGood: String? = null
 
     private fun saveGood(api: String) {
-        if (lastGood == api) return
         lastGood = api
-        try {
-            setKey("YT_PLUGIN_LAST_GOOD", api)
-        } catch (e: Exception) {
-            // saving is optional; ignore problems
-        }
     }
 
     // Servers that failed are skipped for 15 minutes
