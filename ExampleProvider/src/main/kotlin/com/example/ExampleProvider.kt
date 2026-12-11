@@ -34,37 +34,10 @@ class ExampleProvider : MainAPI() {
     data class PipedInstance(val api_url: String? = null)
     private var allInstances: List<String>? = null
 
-    // Server that worked last time; tried first next time (kept while the app is open)
-    private var lastGood: String? = null
-
-    private fun saveGood(api: String) {
-        lastGood = api
-    }
-
-    // Servers that failed are skipped for 15 minutes
-    private val deadUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
-
-    private fun markDead(api: String) {
-        deadUntil[api] = System.currentTimeMillis() + 15 * 60 * 1000L
-    }
-
-    private suspend fun ordered(): List<String> {
-        val now = System.currentTimeMillis()
-        val all = getInstances()
-        var alive = all.filter { (deadUntil[it] ?: 0L) < now }
-        if (alive.isEmpty()) {
-            // everything looked dead: forget the blacklist and try all again
-            deadUntil.clear()
-            alive = all
-        }
-        val good = lastGood
-        return if (good != null && good in alive) listOf(good) + alive.filter { it != good } else alive
-    }
-
     private suspend fun getInstances(): List<String> {
         allInstances?.let { return it }
         val live = try {
-            app.get("https://piped-instances.kavin.rocks", timeout = 5L)
+            app.get("https://piped-instances.kavin.rocks")
                 .parsedSafe<Array<PipedInstance>>()
                 ?.mapNotNull { it.api_url }
                 .orEmpty()
@@ -89,7 +62,6 @@ class ExampleProvider : MainAPI() {
         val quality: String? = null,
         val mimeType: String? = null
     )
-    data class OEmbed(val title: String? = null, val thumbnail_url: String? = null)
     data class StreamInfo(
         val title: String? = null,
         val description: String? = null,
@@ -110,19 +82,14 @@ class ExampleProvider : MainAPI() {
         }
 
         val q = URLEncoder.encode(query, "UTF-8")
-        for (api in ordered()) {
+        for (api in getInstances()) {
             val items = try {
-                app.get("$api/search?q=$q&filter=videos", timeout = 5L)
+                app.get("$api/search?q=$q&filter=videos")
                     .parsedSafe<SearchResult>()?.items
             } catch (e: Exception) {
                 null
             }
-            if (items == null) {
-                markDead(api)
-                continue
-            }
-            if (items.isEmpty()) continue
-            saveGood(api)
+            if (items.isNullOrEmpty()) continue
             return items
                 .filter { it.type == "stream" }
                 .mapNotNull { item ->
@@ -140,38 +107,17 @@ class ExampleProvider : MainAPI() {
 
     override suspend fun load(url: String): LoadResponse {
         val id = url.substringAfter("v=")
-
-        // Fast: YouTube's own title/thumbnail endpoint (one request)
-        val oe = try {
-            app.get(
-                "https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=$id&format=json",
-                timeout = 5L
-            ).parsedSafe<OEmbed>()
-        } catch (e: Exception) {
-            null
-        }
-        if (oe?.title != null) {
-            return newMovieLoadResponse(oe.title, url, TvType.Movie, url) {
-                this.posterUrl = oe.thumbnail_url ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
-            }
-        }
-
-        // Fallback: try the Piped servers, skipping the ones that failed
         var info: StreamInfo? = null
-        for (api in ordered()) {
+        for (api in getInstances()) {
             info = try {
-                app.get("$api/streams/$id", timeout = 5L).parsedSafe<StreamInfo>()
+                app.get("$api/streams/$id").parsedSafe<StreamInfo>()
             } catch (e: Exception) {
                 null
             }
-            if (info?.title != null) {
-                saveGood(api)
-                break
-            }
-            markDead(api)
+            if (info?.title != null) break
         }
         return newMovieLoadResponse(info?.title ?: "Video", url, TvType.Movie, url) {
-            this.posterUrl = info?.thumbnailUrl ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+            this.posterUrl = info?.thumbnailUrl
             this.plot = info?.description
         }
     }
@@ -182,47 +128,35 @@ class ExampleProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        // First try CloudStream's built-in YouTube handling.
-        // H264 links go first; VP9/AV1/WebM links are kept aside as a last resort.
+        // First try CloudStream's built-in YouTube handling, skipping VP9/AV1/WebM
         var gotLink = false
-        val rejected = mutableListOf<ExtractorLink>()
         loadExtractor(data, subtitleCallback) { link ->
             val n = link.name.lowercase()
             val u = link.url.lowercase()
             val bad = n.contains("vp9") || n.contains("av1") ||
                 u.contains("mime=video%2fwebm") || u.contains("mime=video/webm")
-            if (bad) {
-                rejected.add(link)
-            } else {
+            if (!bad) {
                 gotLink = true
                 callback(link)
             }
         }
-        // No H264 links at all: show the VP9 ones so there is still something to try
-        if (!gotLink && rejected.isNotEmpty()) {
-            rejected.forEach { callback(it) }
-            gotLink = true
-        }
+        if (gotLink) return true
 
-        // Also ask the Piped servers for streams, so there is always a backup source
+        // Fallback: ask the Piped servers for the streams directly
         val id = data.substringAfter("v=")
-        for (api in ordered()) {
+        for (api in getInstances()) {
             val info = try {
-                app.get("$api/streams/$id", timeout = 5L).parsedSafe<StreamInfo>()
+                app.get("$api/streams/$id").parsedSafe<StreamInfo>()
             } catch (e: Exception) {
                 null
-            }
-            if (info == null) {
-                markDead(api)
-                continue
-            }
+            } ?: continue
 
             var found = false
 
             val hlsUrl = info.hls
             if (!hlsUrl.isNullOrBlank()) {
                 callback(
-                    newExtractorLink(name, "$name Piped HLS", hlsUrl, ExtractorLinkType.M3U8) {
+                    newExtractorLink(name, "$name HLS", hlsUrl, ExtractorLinkType.M3U8) {
                         this.quality = Qualities.Unknown.value
                     }
                 )
@@ -240,7 +174,7 @@ class ExampleProvider : MainAPI() {
                     callback(
                         newExtractorLink(
                             name,
-                            "$name Piped ${stream.quality ?: ""}",
+                            "$name ${stream.quality ?: ""}",
                             stream.url!!,
                             ExtractorLinkType.VIDEO
                         ) {
@@ -250,12 +184,8 @@ class ExampleProvider : MainAPI() {
                     found = true
                 }
 
-            if (found) {
-                saveGood(api)
-                return true
-            }
-            markDead(api)
+            if (found) return true
         }
-        return gotLink
+        return false
     }
 }
