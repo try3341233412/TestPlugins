@@ -182,18 +182,28 @@ class ExampleProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        // First try CloudStream's built-in YouTube handling, skipping VP9/AV1/WebM
+        // First try CloudStream's built-in YouTube handling.
+        // H264 links go first; VP9/AV1/WebM links are kept aside as a last resort.
         var gotLink = false
+        val rejected = mutableListOf<ExtractorLink>()
         loadExtractor(data, subtitleCallback) { link ->
             val n = link.name.lowercase()
             val u = link.url.lowercase()
             val bad = n.contains("vp9") || n.contains("av1") ||
                 u.contains("mime=video%2fwebm") || u.contains("mime=video/webm")
-            if (!bad) {
+            if (bad) {
+                rejected.add(link)
+            } else {
                 gotLink = true
                 callback(link)
             }
         }
+        // No H264 links at all: show the VP9 ones so there is still something to try
+        if (!gotLink && rejected.isNotEmpty()) {
+            rejected.forEach { callback(it) }
+            gotLink = true
+        }
+
         // Also ask the Piped servers for streams, so there is always a backup source
         val id = data.substringAfter("v=")
         for (api in ordered()) {
